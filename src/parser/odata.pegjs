@@ -187,19 +187,20 @@ OPERATOR					=	"eq" /
 notOperator					= "not"                                
 inOperator					= "in" WHITESPACE v:array
 //
-identWord = a:[a-zA-Z]+ { return a.join('')  }
-identCount = "$count"
+identWord 					= a:[a-zA-Z]+ { return a.join('')  }
+identCount 					= "$count"
 // property path
-propertyPathSegment 		= a:[a-zA-Z]+ { return a.join('')  }
+propertyPathSegment 		= a:[a-zA-Z*]+ { return a.join('')  }
 propertyPathSegments		= propertyPathSegment|..,  "/" |        
 propertyPath 				= l:propertyPathSegments { return l.join('/') }
 propertyPathArraySeparator	= 	","
 propertyPathArray			= 	a:propertyPath b:(propertyPathArraySeparator propertyPath)* {
 									return [a].concat(b.map(f => f[1]))
                         		}
-selectPath					= 	w:WILDCARD / a:propertyPath b:(propertyPathArraySeparator propertyPath)* {
+propertyPathWildcard    	=   l:propertyPathSegments { return l.join('/') }
+selectPath					= 	w:WILDCARD / a:propertyPath b:(propertyPathArraySeparator propertyPath)*  {
 									return [a].concat(b.map(f => f[1]))
-                        		}
+                        		} 
                                 
 logicalConjunctionSegment	=	filterExpressions
 logicalConjunctionSegments	=	logicalConjunctionSegment|.., WHITESPACE ("and" / "or") WHITESPACE |
@@ -211,11 +212,12 @@ logicalConjunction			=	l:logicalConjunctionSegments
 stringLiteral				=	s:string { return { type: 'literal', value: s } }
 arrayArgument				=	a:array { return { type: 'literal', value: a }}
 booleanArgument				=	a:boolean { return { type: 'literal', value: a } }
+nullArgument				=	a:null { return { type: 'literal', value: null } }
 stringArgument				=	a:string { return { type: 'literal', value: a } }
 propertyArgument			=	a:propertyPath { return { name: a, type: 'property' } }
 numberArgument				=	a:(double / decimal / int32 / int64) { return { type: 'literal', value: a } }
 
-literalArgument				=	arrayArgument / numberArgument/ booleanArgument / stringArgument / numberArgument
+literalArgument				=	arrayArgument / numberArgument/ booleanArgument / stringArgument / numberArgument / nullArgument
 
 dateTimeFunctions			= 	"day" /
 								"fractionalseconds" /
@@ -265,9 +267,10 @@ filterLogicalConjunction	=	l:filterLeft WHITESPACE o:("and" / "or") WHITESPACE r
 									return { left: l, right: r, type: o}
                                 }
 
-lambdaOperator				=	l:("all" / "any") "(" e:filterExpressions ")" { return { expression: e, match: l } }
+lambdaVariable				=   v:[a-z] ":" { return v }
+lambdaOperator				=	l:("all" / "any") "(" v:lambdaVariable  e:filterExpressions ")" { return { expression: e, match: l, variable: v } }
 lambdaSegment				= 	a:[a-zA-Z]+ "/" { return a.join('')  }
-lambdaSegments				= 	l:lambdaSegment|2..| { return l.join('/') }
+lambdaSegments				= 	l:lambdaSegment|1..| { return l.join('/') }
 
 filterLambda				=	p:lambdaSegments l:lambdaOperator { return { path: p, lambda: l, type: 'lambda' } }
 
@@ -288,15 +291,16 @@ filterEntityCount 				= p:propertyPathSegments "/$count" WHITESPACE o:OPERATOR W
                                 }
 filterLeft					=	noArgFunction / oneArgFunction / twoArgsFunction / propertyArgument
 filterPartRight				=	literals
-                                
-filterAndOr					=	"(" l:filterCondition WHITESPACE o:("and" / "or") WHITESPACE n:(notOperator WHITESPACE)? r:filterCondition ")"{
+            
+
+filterAndOr					=	"(" l:(filterLambda / filterCondition) WHITESPACE o:("and" / "or") WHITESPACE n:(notOperator WHITESPACE)? r:(filterLambda / filterCondition) ")"{
                                 	return {left: l, right: r, negate: n || false,type: o }
                                 } /
-								l:filterCondition WHITESPACE o:("and" / "or") WHITESPACE n:(notOperator WHITESPACE)? r:(filterAndOr / filterCondition) {
+								l:(filterLambda / filterCondition) WHITESPACE o:("and" / "or") WHITESPACE n:(notOperator WHITESPACE)? r:(filterLambda / filterAndOr / filterCondition) {
                                 	return {left: l, right: r, negate: n ? true : false, type: o }
                                 }
 								
-filterCondition				=	l:filterLeft WHITESPACE o:OPERATOR WHITESPACE r:(literalArgument / filterLambda) {
+filterCondition				=	l:(filterLeft) WHITESPACE o:OPERATOR WHITESPACE r:(literalArgument) {
 									return { left: l, right: r, type: o}
                                 }
 
@@ -308,34 +312,64 @@ filter						=	"$filter=" f:(filterExpressions) { return [ '$filter', f ] }
 // $expand
 //
 
-navigationPathSegments		= 	s:propertyPathSegment|2..,  "/" | 
-navigationPath				= 	p:propertyPathSegments { return { expand: p.join('/') } }
-navigationPathFilter		= 	p:propertyPathSegments "($filter=" e:filterExpressions ")" {
-									return { expand: p.join('/'), $filter: e}
-								}
+navigationPathSegments			= 	s:propertyPathSegment|2..,  "/" | 
+navigationPath					= 	p:propertyPathSegments { return { expand: p.join('/') } }
+navigationPathFilter			= 	p:propertyPathSegments "($filter=" e:filterExpressions ")" {
+										return { expand: p.join('/'), $filter: e}
+									}
 
 expandPropertyPath				= 	p:propertyPathSegments { return p.join('/') }
 expandEntity					=	p:expandPropertyPath { return { options: {}, property: p } }
+expandEntityCount				=	p:expandPropertyPath "/$count" { return { options: {$count: true}, property: p } }
 expandEntityWithOptions			=	p:expandPropertyPath "(" o:expandEntityOptions ")" { 
 									return { options: o, property: p }
                              	   }
-expandOptionExpand				=	o:expand
-expandOptionFilter				=	f:filter { return { "$filter": f[1] } }                                
-expandEntityOptions				=	expandOptionFilter / o:expandOptionExpand {return { "$expand": o[1] }} / navigationPath
+
+
+expandEntityWithOptions2		=	p:expandPropertyPath "(" k:expandEntityOptions|.., (";") | ")" {
+									const o = {}
+    	                            for(let i in k){
+        	                        		o[k[i][0]] = k[i][1]
+            	                    }
+									return { options:  o, property: p}
+                    	        }
+
+expandOptionCount				=	"$count=" b:boolean { return ["$count",  b ] }
+expandOptionExpand				=	o:expand { return o }
+expandOptionFilter				=	f:filter { return [ "$filter", f[1] ] }
+expandOptionLevels				=	"$levels=" a:INT {return ["$levels", ~~a] }
+expandOptionOrderby             =   "$orderby=" l:orderbySegment|.., (", " / ",") | {
+								      return ["$orderby", l]
+                                    }
+expandOptionSelect				=	"$select=" p:selectPath {
+									return [ "$select", p]
+                                	}
+expandEntityOptions				=	expandOptionCount /
+									expandOptionOrderby / 
+									expandOptionSelect /
+                                    expandOptionLevels /
+                                    expandOptionFilter /
+                                    o:expandOptionExpand {return [ "$expand", o[1] ]} /
+                                    navigationPath
 expandEntityOptionsSeparator	= 	";"
 expandEntityOptionsArray		= 	a:expandEntity b:(expandEntityOptionsSeparator expandEntityOptions)
 
-expandOptions					=	expandEntityWithOptions / expandEntity
+expandOptions 					= expandEntityCount / expandEntityWithOptions2 / expandEntity
 
 expandArraySeparator			=	","
-expandArray             		= 	a:expandOptions b:(expandArraySeparator expandOptions)* {
+expandArray             		= 	a:(expandOptions / expandEntityWithOptions2) b:(expandArraySeparator (expandOptions / expandEntityWithOptions2))* {
                                		return [a].concat(b.map(f => f[1]))
                                 	}                               
-expand 							= "$expand=" o:expandArray { return ["$expand", o] }
+expand 							= 	"$expand=" e:expandOptions|.., (",") | {
+										return ["$expand", e]
+ 									}
+								   
+                                   
+//expand 							= "$expand=" e:opts o:(expandEntity / expandEntityWithOptions2 )|.., (",") | { return ["$expand", o] }
 //
 // $orderby
 //
-orderbySegment				=	p:propertyPathSegment o:(" " d:("asc" / "desc"))? {
+orderbySegment				   = p:propertyPath o:(" " d:("asc" / "desc"))? {
 									return { dir: o ? o[1] : 'asc' , property: p  }
 								}
 orderby						=	"$orderby=" l:orderbySegment|.., (", " / ",") | {

@@ -35,6 +35,20 @@ describe('Parser', function () {
             assert.equal(ast.$expand[0].property, 'Category');
             assert.equal(typeof (ast.$expand[0].options.$expand), 'object');
         });
+        it('should parse $expand with option $levels', function () {
+            const ast = Parser.parse("$expand=Category($levels=3)");
+            assert.equal(ast.$expand[0].property, 'Category');
+            assert.equal(typeof (ast.$expand[0].options.$levels), 'number');
+            assert.equal(ast.$expand[0].options.$levels, 3);
+        });
+        it('should parse $expand with option $select', function () {
+            const ast = Parser.parse("$expand=Category($select=A,B)");
+            assert.equal(ast.$expand[0].property, 'Category');
+            assert.equal(Array.isArray(ast.$expand[0].options.$select), true);
+            assert.equal(ast.$expand[0].options.$select[0], 'A');
+            assert.equal(ast.$expand[0].options.$select[1], 'B');
+        });
+        // $expand=ss($orderby=Persnonalnummer;$select=a)
     })
     describe('OData v4.01 - query option $filter', function () {
         describe('Logical Operator', function () {
