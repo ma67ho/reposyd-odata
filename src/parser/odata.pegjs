@@ -181,11 +181,10 @@ OPERATOR					=	"eq" /
                                 "sub" /
                                 "mul" /
                                 "div" /
-                                "mod" /
-                                "in"
+                                "mod"
                                 
-notOperator					= "not"                                
-inOperator					= "in" WHITESPACE v:array
+notOperator					=	 "not"                                
+inOperator					= 	"in" WHITESPACE v:array
 //
 identWord 					= a:[a-zA-Z]+ { return a.join('')  }
 identCount 					= "$count"
@@ -231,26 +230,45 @@ dateTimeFunctions			= 	"day" /
 mathFunctions	 			=	"ceiling" /
 								"floor" /
 								"round"
-stringFunctions				=	"substring" / "tolower" / "toupper"
+stringFunctions				=	"contains" / "substring" / "tolower" / "toupper"
 
 noArgFunctions				= 	"now"
 noArgFunction				=	f:noArgFunctions "()" {
 									return { args: [], func: f, type: "functioncall" }
                                 }
 
-oneArgFunctions				=	"length" / "toupper" / "tolower" / "trim" / dateTimeFunctions
-oneArgFunction				= 	f:oneArgFunctions "(" arg0:(oneArgFunction / twoArgsFunction / propertyArgument) ")" {
+oneArgFunctions				=	"length" / "toupper" / "tolower" / "trim" / dateTimeFunctions / mathFunctions
+oneArgFunction				= 	f:oneArgFunctions "(" arg0:(oneArgFunction / twoArgsFunction / propertyArgument ) ")" {
 								return { args: [arg0], func: f, type: "functioncall" }
-							}
-
+							    } /
+                                f:oneArgFunctions "(" arg0:(literalArgument ) ")" {
+								return { args: [arg0], func: f, type: "functioncall" }
+							    }
+twoArgsFunctionsNoOperator  =   "contains" /
+								"endswith" /
+                                "startswith"
 twoArgsFunctions			= 	"concat" /
-								"contains" / 							
-    	                        "endswith" /                            
         	                    "indexof" /
-            	                "startswith" /
+                                "matchesPattern" /
                 	            "substring"
-                            
+
+twoArgsFunctionNoOperator   =   "not" WHITESPACE f:twoArgsFunctionsNoOperator "(" arg0:(twoArgsFunctionsNoOperator / propertyArgument) "," arg1:literalArgument / oneArgFunction ")" {
+									return { args: [arg0,arg1], func: f, not: true, type: "functioncall" }
+								} /
+                                f:twoArgsFunctionsNoOperator "(" arg0:(twoArgsFunctionsNoOperator / propertyArgument) "," arg1:oneArgFunction ")" {
+									return { args: [arg0,arg1], func: f, not: false, type: "functioncall" }
+								} /
+                                f:twoArgsFunctionsNoOperator "(" arg0:(twoArgsFunctionsNoOperator / propertyArgument) "," arg1:literalArgument ")" {
+									return { args: [arg0,arg1], func: f, not: false, type: "functioncall" }
+								} /
+                                f:twoArgsFunctionsNoOperator "(" arg0:(oneArgFunction) "," arg1:(oneArgFunction / literalArgument) ")" {
+									return { args: [arg0,arg1], func: f, not: false, type: "functioncall" }
+								}
+                                
 twoArgsFunction				= 	f:twoArgsFunctions "(" arg0:(oneArgFunction / twoArgsFunction / propertyArgument) "," arg1:literalArgument ")" {
+									return { args: [arg0,arg1], func: f, type: "functioncall" }
+								} /
+                                f:twoArgsFunctions "(" arg0:(oneArgFunction / twoArgsFunction / propertyArgument) "," arg1:oneArgFunction ")" {
 									return { args: [arg0,arg1], func: f, type: "functioncall" }
 								} /
 	                            "substring("arg0:propertyArgument "," arg1:literalArgument "," arg2:literalArgument ")" {
@@ -277,40 +295,44 @@ filterLambda				=	p:lambdaSegments l:lambdaOperator { return { path: p, lambda: 
 filterProperty				=   l:filterLeft WHITESPACE o:OPERATOR WHITESPACE r:filterPartRight {
 									return { left: conditionLeft(l), right: literal(r), type: o }
 								}
-
-
+                                
 filterEntityCount 				= p:propertyPathSegments "/$count" WHITESPACE o:OPERATOR WHITESPACE l:literalArgument { 
 									return { 
-                                    	count: { 
-                                    		left: { name: p.join('/'), type: 'property' },
+                                    		left: { name: p.join('/'), type: 'count' },
                                         	right: l,
                                             type: o
-                                        },
-                                        type: 'count'
                                 	}
                                 }
-filterLeft					=	noArgFunction / oneArgFunction / twoArgsFunction / propertyArgument
+
+filterLeft					=	noArgFunction / oneArgFunction / twoArgsFunction  / propertyArgument
 filterPartRight				=	literals
             
+// "not" applies to the next condition, function or brackets. "and" is evaluated before "or".
+// Operands on the right are grouped: a and b and c => a and (b and c)
+filterTerm					=	notOperator WHITESPACE t:filterTerm {
+									return { operand: t, type: 'not' }
+								} /
+								"(" f:filterOr ")" { return f } /
+								filterConditionIn / filterBoolean / filterLambda / filterCondition / filterEntityCount / filterProperty
 
-filterAndOr					=	"(" l:(filterLambda / filterCondition) WHITESPACE o:("and" / "or") WHITESPACE n:(notOperator WHITESPACE)? r:(filterLambda / filterCondition) ")"{
-                                	return {left: l, right: r, negate: n || false,type: o }
-                                } /
-								l:(filterLambda / filterCondition) WHITESPACE o:("and" / "or") WHITESPACE n:(notOperator WHITESPACE)? r:(filterLambda / filterAndOr / filterCondition) {
-                                	return {left: l, right: r, negate: n ? true : false, type: o }
-                                }
-								
+filterAnd					=	l:filterTerm r:(WHITESPACE "and" WHITESPACE f:filterAnd { return f })? {
+									return r ? { left: l, right: r, type: 'and' } : l
+								}
+
+filterOr					=	l:filterAnd r:(WHITESPACE "or" WHITESPACE f:filterOr { return f })? {
+									return r ? { left: l, right: r, type: 'or' } : l
+								}
+
+filterBoolean				=   l:twoArgsFunctionNoOperator
 filterCondition				=	l:(filterLeft) WHITESPACE o:OPERATOR WHITESPACE r:(literalArgument) {
 									return { left: l, right: r, type: o}
                                 }
-
-filterExpressions			=	filterAndOr / filterCondition / filterEntityCount / filterLambda / filterAndOr / filterProperty 
-//filterExpressions			=	filterLogicalConjunction / filterIn / filterEntityCount / filterLambda / filterProperty 
+filterConditionIn				=	l:(filterLeft) WHITESPACE n:("not" WHITESPACE)? o:"in" WHITESPACE r:(array) {
+									return { left: l, right: literal(r), negate: n ? true: false, type: o }
+								}
+filterExpressions			=	filterOr
 
 filter						=	"$filter=" f:(filterExpressions) { return [ '$filter', f ] }
-//
-// $expand
-//
 
 navigationPathSegments			= 	s:propertyPathSegment|2..,  "/" | 
 navigationPath					= 	p:propertyPathSegments { return { expand: p.join('/') } }
@@ -363,9 +385,7 @@ expandArray             		= 	a:(expandOptions / expandEntityWithOptions2) b:(exp
 expand 							= 	"$expand=" e:expandOptions|.., (",") | {
 										return ["$expand", e]
  									}
-								   
-                                   
-//expand 							= "$expand=" e:opts o:(expandEntity / expandEntityWithOptions2 )|.., (",") | { return ["$expand", o] }
+                                 
 //
 // $orderby
 //
@@ -395,7 +415,7 @@ top                         =   "$top=" a:INT { return ['$top', ~~a ]; }
 unsupported                 =   "$" er:.* { return [ 'error', "unsupported method: " + er.join(er) ] }                            
 
 customSeparator				=	"&"
-customValue					= 	k:[a-z0-9-_.+! *%'(),]+ "=" v:[a-z0-9-_.+! *%'(),]+ { 
+customValue					= 	k:[A-Za-z0-9-_.+! *%'(),]+ "=" v:[A-Za-z0-9-_.+! *%'(),]+ { 
                                     const o = {}
                                     o[k.join('')] = v.join('')
                                     //return o

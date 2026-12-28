@@ -66,6 +66,41 @@ describe('Parser', function () {
                 });
             })
             })
+            describe('and/or/not', function () {
+                /** Returns the filter with brackets around each conjunction. */
+                const structure = f => f.type === 'and' || f.type === 'or'
+                    ? `(${structure(f.left)} ${f.type} ${structure(f.right)})`
+                    : f.type === 'not' ? `!${structure(f.operand)}` : f.type === 'lambda' ? `${f.path}${structure(f.lambda.expression)}` : f.left ? f.left.name : f.args[0].name;
+
+                [
+                    ['(a eq 1)', 'a'],
+                    ['a eq 1 or b eq 1 or c eq 1', '(a or (b or c))'],
+                    ["contains(a,'x') or contains(b,'x') or contains(c,'x')", '(a or (b or c))'],
+                    ['a eq 1 and b eq 1 or c eq 1', '((a and b) or c)'],
+                    ['a eq 1 or b eq 1 and c eq 1', '(a or (b and c))'],
+                    ['(a eq 1 or b eq 1) and (c eq 1 or d eq 1) and (e eq 1)', '((a or b) and ((c or d) and e))'],
+                    ["a in ('1','2') or b not in ('or') or (((c eq ') or (')))", '(a or (b or c))'],
+                    ['l/all(p:p/a eq 1 and p/b eq 1 and p/c eq 1) or l/any(p:p/$count eq 0) or d eq 1', '(l(p/a and (p/b and p/c)) or (lp or d))'],
+                    ['not (a eq 1)', '!a'],
+                    ["not contains(a,'x') and not b eq 1 and c eq 1", '(!a and (!b and c))'],
+                    ['a eq 1 and not (b eq 1 or not (c eq 1)) or d eq 1', '((a and !(b or !c)) or d)']
+                ].forEach(([filter, expected]) => {
+                    it(`should parse ${filter}`, function () {
+                        assert.equal(structure(Parser.parse(`$filter=${filter}`).$filter), expected);
+                    });
+                });
+                ['a eq 1 or', 'a eq 1 or or b eq 1', '(a eq 1 or b eq 1', 'a eq 1) or (b eq 1', '()'].forEach(filter => {
+                    it(`should refuse ${filter}`, function () {
+                        let result;
+                        try {
+                            result = Parser.parse(`$filter=${filter}`);
+                        } catch (error) {
+                            result = { error };
+                        }
+                        expect(result.error).to.exist;
+                    });
+                });
+            });
             describe('and/or', function () {
                 it('should parse multiple conditions in a $filter', function () {
 
